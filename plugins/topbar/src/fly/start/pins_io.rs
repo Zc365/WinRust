@@ -60,9 +60,39 @@ pub(super) fn pin_name_key(path: &str) -> String {
     }
 }
 
+/// Shortcut arguments of a Start pin. WinRust's Notepad and Calculator are both `wintools.exe`,
+/// told apart only by their `notepad` / `calc` arguments.
+fn resolved_pin_args(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+        unsafe { crate::lnk_args(&wide(trimmed)) }.trim().to_lowercase()
+    } else {
+        String::new()
+    }
+}
+
+/// Pure identity rule behind `same_start_app`: same target *and* same shortcut arguments, so
+/// tools of one exe with different arguments (wintools, browser profiles) stay separate apps.
+pub(super) fn same_app_meta(ta: &str, aa: &str, pa: &str, tb: &str, ab: &str, pb: &str) -> bool {
+    if !aa.eq_ignore_ascii_case(ab) {
+        return false;
+    }
+    if !ta.is_empty() && ta.eq_ignore_ascii_case(tb) {
+        return true;
+    }
+    match (pin_exe_name(ta), pin_exe_name(tb)) {
+        (Some(fa), Some(fb)) if fa == fb => {
+            let (na, nb) = (pin_name_key(pa), pin_name_key(pb));
+            !na.is_empty() && na == nb
+        }
+        _ => false,
+    }
+}
+
 /// Whether two Start paths show the same app. Windows' Start catalog keeps one row per name, so two shortcuts of the
 /// same app (for example an all-users shortcut and a per-user shortcut pointing at two install folders) collapse to
 /// one visible tile; pinning and unpinning must treat them as that one app or the remaining copy looks like a no-op.
+/// Shortcut arguments are part of that identity: `wintools.exe notepad` and `wintools.exe calc` are two apps.
 pub(super) fn same_start_app(a: &str, b: &str) -> bool {
     let (a, b) = (a.trim(), b.trim());
     if a.is_empty() || b.is_empty() {
@@ -71,17 +101,9 @@ pub(super) fn same_start_app(a: &str, b: &str) -> bool {
     if a.eq_ignore_ascii_case(b) {
         return true;
     }
-    let (ta, tb) = (resolved_pin_target(a), resolved_pin_target(b));
-    if !ta.is_empty() && ta.eq_ignore_ascii_case(&tb) {
-        return true;
-    }
-    match (pin_exe_name(&ta), pin_exe_name(&tb)) {
-        (Some(fa), Some(fb)) if fa == fb => {
-            let (na, nb) = (pin_name_key(a), pin_name_key(b));
-            !na.is_empty() && na == nb
-        }
-        _ => false,
-    }
+    let (ta, aa) = (resolved_pin_target(a), resolved_pin_args(a));
+    let (tb, ab) = (resolved_pin_target(b), resolved_pin_args(b));
+    same_app_meta(&ta, &aa, a, &tb, &ab, b)
 }
 
 pub fn start_pinned(path: &str) -> bool {

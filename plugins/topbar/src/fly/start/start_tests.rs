@@ -246,6 +246,66 @@ fn duplicate_shortcut_names_collapse_to_one_app() {
     assert_ne!(pin_name_key(r"C:\x\Chrome.lnk"), pin_name_key(r"C:\x\Chrome Beta.lnk"));
 }
 
+#[test]
+fn start_app_identity_includes_shortcut_arguments() {
+    use super::pins_io::{pin_name_key, same_app_meta};
+    const EXE: &str = r"c:\program files\winrust\wintools\wintools.exe";
+    let np = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\WinRust Notepad.lnk";
+    let calc = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\WinRust Calculator.lnk";
+    assert!(!same_app_meta(EXE, "notepad", np, EXE, "calc", calc));
+    assert!(!same_app_meta(EXE, "notepad", np, EXE, "", np));
+    assert!(same_app_meta(EXE, "notepad", np, EXE, "NOTEPAD", np));
+    assert!(same_app_meta(EXE, "", np, EXE, "", np));
+
+    // Different install folders, same exe name and folded shortcut name: still one app when args match.
+    let a = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Simple Live.lnk";
+    let b = r"C:\Users\June\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\simple_live.lnk";
+    assert_eq!(pin_name_key(a), pin_name_key(b));
+    assert!(same_app_meta(r"c:\a\wintools.exe", "notepad", a, r"c:\b\wintools.exe", "notepad", b));
+    assert!(!same_app_meta(r"c:\a\wintools.exe", "notepad", a, r"c:\b\wintools.exe", "calc", b));
+}
+
+#[cfg(windows)]
+#[test]
+fn shortcuts_of_one_exe_with_different_args_are_different_start_apps() {
+    use super::loader::Apartment;
+    use super::pins_io::same_start_app;
+    use windows::{
+        Win32::{
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+        core::PCWSTR,
+    };
+
+    let _com = Apartment::new();
+    let dir = std::env::temp_dir().join(format!("winrust-start-args-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let exe = r"C:\Program Files\WinRust\wintools\wintools.exe";
+    let write = |name: &str, args: &str| {
+        let file = dir.join(format!("{name}.lnk"));
+        let sl: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        unsafe {
+            sl.SetPath(PCWSTR(wide(exe).as_ptr())).unwrap();
+            if !args.is_empty() {
+                sl.SetArguments(PCWSTR(wide(args).as_ptr())).unwrap();
+            }
+            sl.cast::<IPersistFile>().unwrap().Save(PCWSTR(wide(&file.to_string_lossy()).as_ptr()), true).unwrap();
+        }
+        file.to_string_lossy().into_owned()
+    };
+    let np = write("WinRust Notepad", "notepad");
+    let np_copy = write("WinRust Notepad copy", "notepad");
+    let calc = write("WinRust Calculator", "calc");
+    let plain = write("WinRust Plain", "");
+
+    assert!(!same_start_app(&np, &calc));
+    assert!(!same_start_app(&np, &plain));
+    assert!(same_start_app(&np, &np_copy));
+    assert!(same_start_app(&np, &np));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(test)]
 mod program_name_tests {
     use super::*;
